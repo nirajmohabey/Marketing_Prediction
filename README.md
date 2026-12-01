@@ -1,2 +1,5 @@
-# Marketing_Prediction
-Each Salesperson will be assigned with a Target(no of products to be sold) for each months. Which is given to them based on their last month's Achievement(no of products sold) i.e 10% Increased from the last achievement.
+# Sales target prediction
+
+The training notebook explores a monthly sales target set 10% above the previous month’s sales. The Flask form estimates units sold from the salesperson, product, month, and target.
+
+The server expects a fitted model at `server/artifacts/Sales_model.pkl`. Train or supply that file before starting the app from the `server/` directory.

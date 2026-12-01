@@ -258,7 +258,7 @@ with open(Model, 'wb') as file:
     pickle.dump(rf_random, file)
 
 # Load the Model back from file
-with open("D:\VDOS\Sales_model.pkl", 'rb') as file:  
+with open(Model, 'rb') as file:
     Target_Model = pickle.load(file)
 
 Target_Model
@@ -322,7 +322,6 @@ Finaldata.head(30)
 
 Finaldata.to_csv("Finaldata.csv")
 
-!
 
 """Making an array function for valiadtion dataset"""
 
