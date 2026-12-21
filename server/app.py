@@ -1,75 +1,90 @@
-import csv
-import json
-import util
-import numpy as np
-import pandas as pd
-# from flask_cors import cross_origin
-from werkzeug.utils import secure_filename, redirect
-from flask import Flask, render_template, request, jsonify, redirect, send_file
+from collections import deque
+from functools import lru_cache
+from math import isfinite
 import pickle
+from threading import BoundedSemaphore, Lock
+from time import monotonic
 
-# Load the Model back from file
+from flask import Flask, jsonify, render_template, request
 
-with open("./artifacts/Sales_model.pkl", 'rb') as file:  
-    model = pickle.load(file)
+if __package__:
+    from . import util
+else:
+    import util
+
 
 app = Flask(__name__)
-@app.route("/product_code")
+app.config.update(DEBUG=False, MAX_CONTENT_LENGTH=4096)
+_slots = BoundedSemaphore(2)
+_recent = deque(maxlen=60)
+_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def load_model():
+    with (util.ARTIFACTS / "Sales_model.pkl").open("rb") as file:
+        return pickle.load(file)
+
+
+@app.get("/product_code")
 def get_PROD_CD():
-    response = jsonify({
-        'PROD_CD': util.get_PROD_CD()
-    })
+    return jsonify(PROD_CD=util.get_PROD_CD())
 
-    return response
-    
-@app.route("/salesman_code")
+
+@app.get("/salesman_code")
 def get_SLSMAN_CD():
-    response = jsonify({
-        'SLSMAN_CD': util.get_SLSMAN_CD()
-    })
-
-    return response
- 
-@app.route("/predict", methods = ["GET", "POST"])
-def predict():
-    if request.method == "POST":
-        print("Achievment")
-        PR = util.get_PROD_CD()
-        SL = util.get_SLSMAN_CD()
+    return jsonify(SLSMAN_CD=util.get_SLSMAN_CD())
 
 
-        PROD_CD = str(request.form["PROD_CD"])#1
-        SLSMAN_CD = str(request.form["SLSMAN_CD"])#2
-        PLAN_MONTH = request.form["PLAN_MONTH"]#3
-        TARGET_IN_EA = request.form["TARGET_IN_EA"]#4
-        
-        x = np.zeros(len(util.get_columns()))
-        x[0] = PR.index(PROD_CD)
-        x[1] = SL.index(SLSMAN_CD)
-        x[2] = PLAN_MONTH
-        x[3] = TARGET_IN_EA
-        print(x)
-
-        # x = np.reshape(x,(-1,1))
-        prd = model.predict([x])
-        #prd = np.reshape(prd,(1,)
-        # response = jsonify({
-        #     "predictions" : str(np.round(prd[0],4))
-        # })
-        # response.headers.add('Access-Control-Allow-Origin','*')
-        if int(prd)>0:
-            return render_template('index.html', prediction_text="Achievment {}".format(np.round(prd.item(), 3)))
-        elif int(prd)<0:
-            return render_template('index.html', prediction_text="Achievment".format(np.round(-prd.item(),3)))
-        # elif int(output)==0:
-        #     return render_template('index.html', prediction_text="Achieved.")
-        # return response
-
-    return render_template('index.html')
-
-@app.route('/')
+@app.get("/")
+@app.get("/predict")
 def index():
     return render_template("index.html")
 
-if __name__ == "__main__": 
-    app.run(debug=True)
+
+def parse_features(form):
+    fields = {"PROD_CD": 32, "SLSMAN_CD": 32, "PLAN_MONTH": 2, "TARGET_IN_EA": 20}
+    if set(form) != set(fields) or any(
+        len(form.getlist(key)) != 1 or not 1 <= len(form[key]) <= limit
+        for key, limit in fields.items()
+    ):
+        raise ValueError
+    product = util.get_PROD_CD().index(form["PROD_CD"])
+    salesperson = util.get_SLSMAN_CD().index(form["SLSMAN_CD"])
+    month = int(form["PLAN_MONTH"])
+    target = float(form["TARGET_IN_EA"])
+    if not 1 <= month <= 12 or not isfinite(target) or not 0 <= target <= 1_000_000_000:
+        raise ValueError
+    return [product, salesperson, month, target]
+
+
+@app.post("/predict")
+def predict():
+    with _lock:
+        now = monotonic()
+        if len(_recent) == _recent.maxlen and now - _recent[0] < 60:
+            return jsonify(error="Try again later"), 429
+        _recent.append(now)
+    if request.content_length is not None and request.content_length > app.config["MAX_CONTENT_LENGTH"]:
+        return jsonify(error="Request too large"), 413
+    if request.mimetype != "application/x-www-form-urlencoded":
+        return jsonify(error="Expected an encoded form"), 415
+    if not _slots.acquire(blocking=False):
+        return jsonify(error="Prediction busy"), 429
+    try:
+        try:
+            features = parse_features(request.form)
+        except ValueError:
+            return jsonify(error="Invalid prediction fields"), 400
+        prediction = float(load_model().predict([features])[0])
+        return render_template("index.html", prediction_text=f"Achievement {round(prediction, 3)}")
+    finally:
+        _slots.release()
+
+
+if __name__ == "__main__":
+    from waitress import serve
+
+    load_model()
+    serve(app, host="127.0.0.1", port=5000, threads=4, connection_limit=32,
+          max_request_body_size=app.config["MAX_CONTENT_LENGTH"])
