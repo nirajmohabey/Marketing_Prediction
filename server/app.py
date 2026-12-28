@@ -1,7 +1,6 @@
 from collections import deque
-from functools import lru_cache
 from math import isfinite
-import pickle
+from pickle import UnpicklingError
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
@@ -20,10 +19,17 @@ _recent = deque(maxlen=60)
 _lock = Lock()
 
 
-@lru_cache(maxsize=1)
 def load_model():
-    with (util.ARTIFACTS / "Sales_model.pkl").open("rb") as file:
-        return pickle.load(file)
+    return util.load_bundle()["model"]
+
+
+@app.before_request
+def require_artifact():
+    if request.endpoint in {"index", "predict", "get_PROD_CD", "get_SLSMAN_CD"}:
+        try:
+            load_model()
+        except (OSError, ValueError, TypeError, EOFError, ImportError, AttributeError, UnpicklingError):
+            return jsonify(error="Sales model unavailable. Train the model and restart."), 503
 
 
 @app.get("/product_code")
@@ -39,7 +45,7 @@ def get_SLSMAN_CD():
 @app.get("/")
 @app.get("/predict")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", products=util.get_PROD_CD(), sellers=util.get_SLSMAN_CD())
 
 
 def parse_features(form):
@@ -76,8 +82,14 @@ def predict():
             features = parse_features(request.form)
         except ValueError:
             return jsonify(error="Invalid prediction fields"), 400
-        prediction = float(load_model().predict([features])[0])
-        return render_template("index.html", prediction_text=f"Achievement {round(prediction, 3)}")
+        try:
+            prediction = float(load_model().predict([features])[0])
+            if not isfinite(prediction):
+                raise ValueError("Nonfinite estimate")
+        except (ValueError, IndexError, TypeError, RuntimeError, OverflowError):
+            return jsonify(error="Prediction unavailable"), 503
+        return render_template("index.html", products=util.get_PROD_CD(), sellers=util.get_SLSMAN_CD(),
+                               prediction_text=f"Achievement {round(prediction, 3)}")
     finally:
         _slots.release()
 

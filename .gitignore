@@ -1,1 +1,5 @@
 __pycache__/
+server/artifacts/*.pkl
+.pytest_cache/
+.venv/
+*.log

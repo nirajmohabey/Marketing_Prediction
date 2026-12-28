@@ -1,3 +1,6 @@
 Flask>=3.1,<4
 waitress>=3,<4
-# Also install the model training environment's matching estimator dependencies.
+pandas>=2.2,<4
+openpyxl>=3.1.5,<4
+scikit-learn>=1.5,<2
+numpy>=1.26,<3
