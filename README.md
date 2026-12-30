@@ -2,6 +2,8 @@
 
 Estimate achieved units from product, salesperson, month and planned units. Use Python 3.12 and run these commands from the repository root.
 
+The sales data in `Final Dataset.xlsx` is made up. It holds no real company, product or salesperson records.
+
 ```sh
 python -m pip install -r server/requirements.txt pytest
 python model/highway_to_hell.py
