@@ -13,6 +13,7 @@ def client(monkeypatch):
     app._recent.clear()
     monkeypatch.setattr(app.util, "get_PROD_CD", lambda: ["product"])
     monkeypatch.setattr(app.util, "get_SLSMAN_CD", lambda: ["other", "rep"])
+    monkeypatch.setattr(app.util, "get_latest_sale", lambda *pair: ("December 2019", 1234.0))
     model = Mock()
     model.predict.return_value = [12.34567]
     monkeypatch.setattr(app, "load_model", lambda: model)
@@ -24,7 +25,13 @@ def test_valid_form(client):
     assert client.get("/predict").status_code == 200
     result = client.post("/predict", data=VALID)
     assert result.status_code == 200 and b"12.346" in result.data
+    assert b"December 2019: 1,234 units" in result.data
     app.load_model().predict.assert_called_once_with([[0, 1, 10, 25.5]])
+
+
+def test_new_pair_has_no_last_month(client, monkeypatch):
+    monkeypatch.setattr(app.util, "get_latest_sale", lambda *pair: None)
+    assert b"No sales recorded last month" in client.post("/predict", data=VALID).data
 
 
 @pytest.mark.parametrize("key,value", [

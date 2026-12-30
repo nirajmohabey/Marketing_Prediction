@@ -21,7 +21,8 @@
     <label for="TARGET_IN_EA">Target in units</label>
     <input id="TARGET_IN_EA" name="TARGET_IN_EA" type="number" min="0" max="1000000000" step="any" required value="{{request.form.get('TARGET_IN_EA', '')}}">
     <button>Estimate units</button> <a href="{{ url_for('index') }}">Reset</a>
-    {% if prediction_text %}<output>{{prediction_text}} units</output>{% endif %}
+    {% if prediction_text %}<output>{{prediction_text}} units</output>
+    <p>{% if latest %}Last recorded month, {{latest[0]}}: {{'{:,.0f}'.format(latest[1])}} units.{% else %}No sales recorded last month for this pair.{% endif %} The estimate is no more accurate than simple rules, so compare it with this figure and your target.</p>{% endif %}
   </form>
   <small>Training covers October to December. Other months are outside the sample.</small>
 </main>

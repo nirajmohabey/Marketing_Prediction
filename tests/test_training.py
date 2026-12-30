@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model.highway_to_hell import FEATURES, encode, train
+from model.highway_to_hell import FEATURES, encode, evaluate, train
 
 
 @pytest.fixture
@@ -33,7 +33,11 @@ def test_latest_month_and_export_use_their_own_training_codes(tmp_path, rows):
     assert metrics["mae"] == metrics["rmse"] == 40
     assert metrics["target_mae"] == 10
     bundle = pickle.loads(output.read_bytes())
-    assert bundle["version"] == 1
+    assert metrics["previous_month_mae"] == 40
+    assert [month["holdout"] for month in metrics["months"]] == ["2021-01"]
+    assert bundle["version"] == 2
+    assert bundle["latest_month"] == 202101
+    assert bundle["latest_sales"] == {("PROD_2", "SLSMAN_2"): 160, ("PROD_1", "SLSMAN_1"): 800}
     assert bundle["features"] == FEATURES
     assert bundle["PROD_CD"] == ["PROD_1", "PROD_10", "PROD_2"]
     assert bundle["SLSMAN_CD"] == ["SLSMAN_1", "SLSMAN_10", "SLSMAN_2"]
@@ -43,6 +47,19 @@ def test_latest_month_and_export_use_their_own_training_codes(tmp_path, rows):
     assert np.isfinite(bundle["model"].predict(batch)).all()
     with pytest.raises(ValueError):
         encode(rows.assign(PROD_CD="new"), bundle)
+
+
+def test_every_later_month_is_compared_with_simple_rules(rows):
+    later = rows.iloc[[2, 3]].assign(PLAN_MONTH=2, ACH_IN_EA=[170, 900], TARGET_IN_EA=[100, 1000])
+    unseen = rows.iloc[[0]].assign(PLAN_YEAR=2021, PLAN_MONTH=3, PROD_CD="NEW")
+    known = later.assign(PLAN_MONTH=4, ACH_IN_EA=[165, 890])
+    months = evaluate(pd.concat([rows, later, unseen, known], ignore_index=True))["months"]
+    assert [month["holdout"] for month in months] == ["2021-01", "2021-02", "2021-04"]
+    february, april = months[1:]
+    assert february["previous_month_mae"] == (10 + 100) / 2
+    assert february["target_mae"] == (70 + 100) / 2
+    # March has no sales for these pairs, so April falls back to the targets.
+    assert april["previous_month_mae"] == april["target_mae"]
 
 
 @pytest.mark.parametrize(

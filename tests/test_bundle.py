@@ -17,7 +17,7 @@ def artifact(tmp_path, monkeypatch):
 def test_unavailable_or_legacy_artifact_returns_503(artifact):
     client = app.app.test_client()
     assert client.get("/").status_code == 503
-    for invalid in [[], {"version": 0}, {"version": 1, "features": util.FEATURES}]:
+    for invalid in [[], {"version": 0}, {"version": 1}, {"version": 2, "features": util.FEATURES}]:
         artifact.write_bytes(pickle.dumps(invalid))
         assert client.get("/product_code").status_code == 503
     artifact.write_bytes(b"truncated file")
@@ -58,3 +58,7 @@ def test_full_workbook_matches_every_code_and_real_prediction(artifact):
     assert result.status_code == 200
     expected = float(bundle["model"].predict(matrix[-1:])[0])
     assert f"Achievement {round(expected, 3)}".encode() in result.data
+    december = rows[rows.PLAN_MONTH == 12].iloc[0]
+    month, units = util.get_latest_sale(december.PROD_CD, december.SLSMAN_CD)
+    assert (month, units) == ("December 2019", december.ACH_IN_EA)
+    assert util.get_latest_sale("PROD_3", "nobody") is None
