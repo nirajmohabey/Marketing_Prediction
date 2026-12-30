@@ -59,39 +59,80 @@ def encode(rows, bundle):
     return inputs.to_numpy(dtype=float)
 
 
+def period_of(rows):
+    return (rows["PLAN_YEAR"] * 100 + rows["PLAN_MONTH"]).astype(int)
+
+
+def latest_sales(rows):
+    """Return the achieved units of each product and salesperson in the last month of the rows."""
+    period = period_of(rows)
+    last = rows[period == period.max()]
+    return last.groupby(CODES)[TARGET].sum().astype(float).to_dict()
+
+
 def fit(rows):
     mappings = {key: sorted(rows[key].unique().tolist()) for key in CODES}
     model = RandomForestRegressor(
         n_estimators=32, min_samples_leaf=4, max_depth=16, random_state=42
     )
     model.fit(encode(rows, mappings), rows[TARGET].to_numpy())
-    return {"version": 1, "model": model, "features": FEATURES, **mappings}
+    return {
+        "version": 2,
+        "model": model,
+        "features": FEATURES,
+        "latest_month": int(period_of(rows).max()),
+        "latest_sales": latest_sales(rows),
+        **mappings,
+    }
 
 
-def evaluate(rows):
-    period = rows["PLAN_YEAR"] * 100 + rows["PLAN_MONTH"]
-    if period.nunique() < 2:
-        raise ValueError("At least two distinct months are required")
-    training = rows[period < period.max()]
-    held_out = rows[period == period.max()]
+def evaluate_month(rows, month):
+    """Train on earlier months, then compare the forest with two simple rules on this month."""
+    period = period_of(rows)
+    training = rows[period < month]
+    held_out = rows[period == month]
     bundle = fit(training)
-    # The form can only serve codes already present in the fitted dictionaries.
+
     known = held_out[CODES].isin({key: bundle[key] for key in CODES}).all(axis=1)
     batch = held_out[known]
     if batch.empty:
         raise ValueError("No held-out rows have both a known product and salesperson")
+    actual = batch[TARGET].to_numpy()
+    target = batch["TARGET_IN_EA"].to_numpy()
+    previous = np.array([
+        bundle["latest_sales"].get(pair, np.nan) for pair in batch[CODES].itertuples(index=False, name=None)
+    ])
     predicted = bundle["model"].predict(encode(batch, bundle))
-    actual = batch[TARGET]
-    year, month = divmod(int(period.max()), 100)
     return {
-        "holdout": f"{year:04d}-{month:02d}",
+        "holdout": f"{month // 100:04d}-{month % 100:02d}",
         "train_rows": len(training),
         "scored_rows": len(batch),
         "unknown_rows": len(held_out) - len(batch),
         "mae": float(mean_absolute_error(actual, predicted)),
         "rmse": float(mean_squared_error(actual, predicted) ** 0.5),
-        "target_mae": float(mean_absolute_error(actual, batch["TARGET_IN_EA"])),
+        "target_mae": float(mean_absolute_error(actual, target)),
+        # A pair without sales in the previous month falls back to its target.
+        "previous_month_mae": float(
+            mean_absolute_error(actual, np.where(np.isnan(previous), target, previous))
+        ),
     }
+
+
+def evaluate(rows):
+    """Return the latest month's scores, plus every month that has an earlier month to learn from."""
+    months = sorted(period_of(rows).unique().tolist())
+    if len(months) < 2:
+        raise ValueError("At least two distinct months are required")
+    scores = [evaluate_month(rows, month) for month in months[1:-1] if can_score(rows, month)]
+    scores.append(evaluate_month(rows, months[-1]))
+    return {**scores[-1], "months": scores}
+
+
+def can_score(rows, month):
+    """An earlier month without any known pair is skipped. The latest month must be scored."""
+    period = period_of(rows)
+    seen = {key: rows.loc[period < month, key].unique() for key in CODES}
+    return bool(rows.loc[period == month, CODES].isin(seen).all(axis=1).any())
 
 
 def train(workbook=WORKBOOK, output=OUTPUT):

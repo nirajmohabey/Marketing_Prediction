@@ -89,7 +89,8 @@ def predict():
         except (ValueError, IndexError, TypeError, RuntimeError, OverflowError):
             return jsonify(error="Prediction unavailable"), 503
         return render_template("index.html", products=util.get_PROD_CD(), sellers=util.get_SLSMAN_CD(),
-                               prediction_text=f"Achievement {round(prediction, 3)}")
+                               prediction_text=f"Achievement {round(prediction, 3)}",
+                           latest=util.get_latest_sale(request.form["PROD_CD"], request.form["SLSMAN_CD"]))
     finally:
         _slots.release()
 
